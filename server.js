@@ -1,7 +1,5 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
 import { setRefreshToken, resetCooldowns, voices, models, tts } from './elevenlabs.mjs'
 let ready = false
-const hash = (v) => createHash('sha256').update(String(v)).digest()
 
 function guard(req, res, method) {
   res.setHeader('cache-control', 'no-store')
@@ -9,13 +7,9 @@ function guard(req, res, method) {
     res.status(405).json({ error: 'Method tidak diizinkan' })
     return false
   }
-  const { APP_PASSWORD, ELEVENLABS_REFRESH_TOKEN } = process.env
-  if (!APP_PASSWORD || !ELEVENLABS_REFRESH_TOKEN) {
-    res.status(500).json({ error: 'APP_PASSWORD / ELEVENLABS_REFRESH_TOKEN belum diisi di Vercel' })
-    return false
-  }
-  if (!timingSafeEqual(hash(req.headers['x-password'] || ''), hash(APP_PASSWORD))) {
-    res.status(401).json({ error: 'Password salah' })
+  const { ELEVENLABS_REFRESH_TOKEN } = process.env
+  if (!ELEVENLABS_REFRESH_TOKEN) {
+    res.status(500).json({ error: 'ELEVENLABS_REFRESH_TOKEN belum diisi di Vercel' })
     return false
   }
   if (!ready) {
@@ -37,7 +31,7 @@ async function options(req, res) {
     const v = await voices()
     const m = await models()
     res.status(200).json({
-      voices: v.map((x) => ({ id: x.voiceId, label: [x.name, x.gender, x.accent].filter(Boolean).join(' · ') })),
+      voices: v.map((x) => ({ id: x.voiceId, label: [x.name, x.gender, x.accent].filter(Boolean).join(' · '), preview: x.previewUrl })),
       models: m.filter((x) => x.canDoTextToSpeech).map((x) => ({ id: x.modelId, label: x.name }))
     })
   } catch (e) {
