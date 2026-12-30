@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Over</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#12111a;color:#eee;font:16px system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}
+label{display:block;margin:14px 0 6px}
+input,select,textarea,button,a.dl{width:100%;font:inherit;color:inherit;background:#1e1c2a;border:1px solid #383450;border-radius:10px;padding:10px}
+input[type=range]{padding:0}
+button{margin-top:16px;background:#6d4aff;border:0;font-weight:600}
+button:disabled{opacity:.5}
+audio{width:100%;margin-top:16px}
+a.dl{display:block;text-align:center;text-decoration:none;margin-top:8px}
+#msg{color:#ffb4a9}
+</style>
+</head>
+<body>
+<main>
+<h1>Voice Over</h1>
+<label for="pw">Password</label>
+<input id="pw" type="password">
+<button id="load">Masuk</button>
+<div id="app" hidden>
+<label for="voice">Suara</label><select id="voice"></select>
+<label for="model">Model</label><select id="model"></select>
+<label for="text">Naskah (<span id="n">0</span>/2500)</label>
+<textarea id="text" rows="7" maxlength="2500"></textarea>
+<label for="speed">Kecepatan: <b></b></label><input id="speed" type="range" min="0.7" max="1.2" step="0.05" value="1">
+<label for="stability">Kestabilan (rendah = lebih ekspresif): <b></b></label><input id="stability" type="range" min="0" max="1" step="0.05" value="0.5">
+<label for="style">Gaya: <b></b></label><input id="style" type="range" min="0" max="1" step="0.05" value="0">
+<button id="go">Buat suara</button>
+<audio id="player" controls hidden></audio>
+<a id="dl" class="dl" download="voiceover.mp3" hidden>Download MP3</a>
+</div>
+<p id="msg" role="status"></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+async function api(url, opt = {}) {
+  const res = await fetch(url, { ...opt, headers: { ...opt.headers, 'x-password': $('pw').value } })
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Gagal (' + res.status + ')')
+  return res
+}
+async function run(btn, fn) {
+  btn.disabled = true
+  $('msg').textContent = 'Tunggu...'
+  try { await fn(); $('msg').textContent = '' } catch (e) { $('msg').textContent = e.message }
+  btn.disabled = false
+}
+$('load').onclick = () => run($('load'), async () => {
+  const data = await (await api('/api/options')).json()
+  $('voice').replaceChildren(...data.voices.map((v) => new Option(v.label, v.id)))
+  $('model').replaceChildren(...data.models.map((m) => new Option(m.label, m.id)))
+  if (data.models.some((m) => m.id === 'eleven_v4')) $('model').value = 'eleven_v4'
+  $('app').hidden = false
+})
+let url
+$('go').onclick = () => run($('go'), async () => {
+  const res = await api('/api/tts', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: $('text').value, voiceId: $('voice').value, modelId: $('model').value, speed: $('speed').value, stability: $('stability').value, style: $('style').value })
+  })
+  if (url) URL.revokeObjectURL(url)
+  url = URL.createObjectURL(await res.blob())
+  $('player').src = $('dl').href = url
+  $('player').hidden = $('dl').hidden = false
+})
+$('text').oninput = () => { $('n').textContent = $('text').value.length }
+for (const r of document.querySelectorAll('input[type=range]')) {
+  const show = () => { r.previousElementSibling.querySelector('b').textContent = r.value }
+  r.oninput = show
+  show()
+}
+</script>
+</body>
+</html>
