@@ -1,4 +1,4 @@
-import { setRefreshTokens, voices, models, tts, account, searchVoices, getToken, API } from './elevenlabs.mjs'
+import { setRefreshTokens, voices, models, tts, accounts, searchVoices, getToken, API } from './elevenlabs.mjs'
 let ready = false
 
 function guard(req, res, method) {
@@ -65,7 +65,11 @@ async function speak(req, res) {
 async function detail(req, res) {
   if (!guard(req, res, 'GET')) return
   try {
-    res.status(200).json(await account())
+    const list = await accounts()
+    const valid = list.filter(x => x.ok)
+    const totalLimit = valid.reduce((n, x) => n + Number(x.characterLimit || 0), 0)
+    const totalUsed = valid.reduce((n, x) => n + Number(x.characterCount || 0), 0)
+    res.status(200).json({ tokens: list, detected: list.length, active: valid.length, totalLimit, totalUsed, totalRemaining: Math.max(0, totalLimit - totalUsed), nextResetUnix: valid.map(x => x.nextResetUnix).filter(Boolean).sort((a,b) => a-b)[0] || null })
   } catch (e) {
     fail(res, e)
   }
