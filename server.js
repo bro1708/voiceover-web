@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { setRefreshToken, voices, models, tts } from './elevenlabs.mjs'
+import { setRefreshToken, resetCooldowns, voices, models, tts } from './elevenlabs.mjs'
 let ready = false
 const hash = (v) => createHash('sha256').update(String(v)).digest()
 
@@ -19,15 +19,16 @@ function guard(req, res, method) {
     return false
   }
   if (!ready) {
-    setRefreshToken(ELEVENLABS_REFRESH_TOKEN.trim())
+    setRefreshToken(ELEVENLABS_REFRESH_TOKEN.replace(/[\s"']/g, ''))
     ready = true
   }
+  resetCooldowns()
   return true
 }
 
 function fail(res, e) {
   console.error(e.code, e.status, e.message)
-  res.status(e.status >= 400 ? e.status : 500).json({ error: e.message })
+  res.status(e.status >= 400 ? e.status : 500).json({ error: [e.message, e.body?.error?.message].filter(Boolean).join(' | ') })
 }
 
 async function options(req, res) {
