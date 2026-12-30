@@ -1,4 +1,4 @@
-import { setRefreshToken, resetCooldowns, voices, models, tts, account, searchVoices, getToken, API } from './elevenlabs.mjs'
+import { setRefreshTokens, voices, models, tts, account, searchVoices, getToken, API } from './elevenlabs.mjs'
 let ready = false
 
 function guard(req, res, method) {
@@ -7,16 +7,16 @@ function guard(req, res, method) {
     res.status(405).json({ error: 'Method tidak diizinkan' })
     return false
   }
-  const { ELEVENLABS_REFRESH_TOKEN } = process.env
-  if (!ELEVENLABS_REFRESH_TOKEN) {
-    res.status(500).json({ error: 'ELEVENLABS_REFRESH_TOKEN belum diisi di Vercel' })
+  const rawTokens = process.env.ELEVENLABS_REFRESH_TOKENS || process.env.ELEVENLABS_REFRESH_TOKEN || ''
+  const tokens = rawTokens.split(/[\s,;]+/).map((token) => token.trim()).filter(Boolean)
+  if (!tokens.length) {
+    res.status(500).json({ error: 'Isi ELEVENLABS_REFRESH_TOKENS dengan satu atau lebih refresh token di Vercel' })
     return false
   }
   if (!ready) {
-    setRefreshToken(ELEVENLABS_REFRESH_TOKEN.replace(/[\s"']/g, ''))
+    setRefreshTokens(tokens)
     ready = true
   }
-  resetCooldowns()
   return true
 }
 
