@@ -1,4 +1,4 @@
-import { setRefreshToken, resetCooldowns, voices, models, tts } from './elevenlabs.mjs'
+import { setRefreshToken, resetCooldowns, voices, models, tts, account, searchVoices, getToken, API } from './elevenlabs.mjs'
 let ready = false
 
 function guard(req, res, method) {
@@ -62,9 +62,57 @@ async function speak(req, res) {
   }
 }
 
+async function detail(req, res) {
+  if (!guard(req, res, 'GET')) return
+  try {
+    res.status(200).json(await account())
+  } catch (e) {
+    fail(res, e)
+  }
+}
+
+async function search(req, res) {
+  if (!guard(req, res, 'GET')) return
+  const q = new URL(req.url, 'http://x').searchParams
+  try {
+    const out = await searchVoices({
+      query: q.get('q') || undefined,
+      language: q.get('language') || undefined,
+      gender: q.get('gender') || undefined,
+      page: Number(q.get('page')) || 1
+    })
+    res.status(200).json(out)
+  } catch (e) {
+    fail(res, e)
+  }
+}
+
+async function add(req, res) {
+  if (!guard(req, res, 'POST')) return
+  const { voiceId, ownerId, name } = req.body || {}
+  const ok = (v) => typeof v === 'string' && /^[A-Za-z0-9]+$/.test(v)
+  if (!ok(voiceId) || !ok(ownerId)) return res.status(400).json({ error: 'Data suara tidak valid' })
+  try {
+    await account()
+    const r = await fetch(`${API}/v1/voices/add/${ownerId}/${voiceId}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${getToken()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ new_name: String(name || 'Suara').slice(0, 100) }),
+      signal: AbortSignal.timeout(30000)
+    })
+    if (!r.ok) return res.status(r.status).json({ error: 'Gagal menambah: ' + (await r.text()).slice(0, 200) })
+    res.status(200).json({ ok: true })
+  } catch (e) {
+    fail(res, e)
+  }
+}
+
 export default async function handler(req, res) {
   const path = req.url.split('?')[0]
   if (path === '/api/options') return options(req, res)
   if (path === '/api/tts') return speak(req, res)
+  if (path === '/api/account') return detail(req, res)
+  if (path === '/api/search') return search(req, res)
+  if (path === '/api/add') return add(req, res)
   res.status(404).json({ error: 'Tidak ditemukan' })
 }
