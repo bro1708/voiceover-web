@@ -51,9 +51,10 @@ const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className
 const icon=(i,label,fn)=>{const b=el('button','ic');b.innerHTML=svg(i);b.ariaLabel=label;b.onclick=fn;return b}
 const action=(box,i,label,fn)=>{const b=el('button');b.innerHTML=svg(i)+'<span></span>';b.lastChild.textContent=label;b.onclick=fn;box.append(b)}
 let saved={};try{saved=JSON.parse(localStorage.getItem('vo'))||{}}catch{}
-const S={text:'',voiceId:'',modelId:'eleven_v4',speed:1,stability:.5,style:0,...saved}
+const S={text:'',cast:{},modelId:'eleven_v4',speed:1,stability:.5,style:0,...saved}
 const save=()=>{try{localStorage.setItem('vo',JSON.stringify(S))}catch{}}
 let voices=[],models=[],hasil=[],tab='buat',busy=false,count=0
+const LIMIT=10000,cache=new Map();let progress=''
 const audio=new Audio();let playing=''
 audio.onended=()=>{playing='';refresh()}
 function play(url){if(playing===url){audio.pause();playing=''}else{audio.src=url;playing=url;audio.play().catch(()=>{playing='';note('Audio tidak bisa diputar')})}refresh()}
@@ -63,24 +64,43 @@ function closeRow(){const a=el('div','acts');action(a,'x','Tutup',()=>dlg.close(
 function note(t){sheet(t);closeRow()}
 dlg.onclick=e=>{if(e.target===dlg)dlg.close()}
 dlg.onclose=()=>{if(voices.some(v=>v.preview===playing)){audio.pause();playing=''}draw()}
-const voice=()=>voices.find(v=>v.id===S.voiceId)
+const voiceOf=name=>voices.find(v=>v.id===S.cast[name])
+const short=v=>v?v.label.split(' - ')[0].split(' · ')[0]:'Memuat...'
+const NAME=/^(\p{Lu}[\p{L}\d'.-]*(?: \p{Lu}[\p{L}\d'.-]*){0,2})\s*(?:\([^)]*\))?\s*:\s*(.+)$/u
+function chop(t,max=2500){const out=[];while(t.length>max){let i=t.lastIndexOf(' ',max);if(i<1)i=max;out.push(t.slice(0,i));t=t.slice(i).trim()}out.push(t);return out}
+function parse(text){const out=[]
+ for(const raw of text.split('\n')){const line=raw.trim();if(!line)continue
+  const m=line.match(NAME),who=m?m[1]:'Narator',say=(m?m[2]:line).trim(),last=out[out.length-1]
+  if(last&&last.who===who&&last.say.length+say.length<2400)last.say+='\n'+say
+  else for(const p of chop(say))out.push({who,say:p})}
+ return out}
+const names=()=>{const n=[...new Set(parse(S.text).map(l=>l.who))];return n.length?n:['Narator']}
+function autoCast(){if(!voices.length)return
+ const male=voices.filter(v=>/· male\b/.test(v.label)),order=[...male,...voices.filter(v=>!male.includes(v))]
+ const all=names(),used=new Set(all.map(n=>voiceOf(n)?.id).filter(Boolean))
+ for(const n of all){if(voiceOf(n))continue
+  const v=order.find(v=>!used.has(v.id))||order[used.size%order.length];S.cast[n]=v.id;used.add(v.id)}
+ save()}
 const model=()=>models.find(m=>m.id===S.modelId)
 function row(name,sub,fn,color){const b=el('button','r');if(color){const d=el('i','dot');d.style.background=color;b.append(d)}b.append(el('span','n',name),el('small','',sub));b.onclick=fn;return b}
 
-function pickVoice(){
- sheet('Pilih suara')
+function pickVoice(name){
+ sheet('Suara '+name)
  const q=el('input');q.type='search';q.placeholder='Cari nama, male, indonesian...'
  const list=el('div','card');dlg.append(q,list);closeRow()
  const fill=()=>{list.innerHTML='';const k=q.value.toLowerCase()
   const found=voices.filter(v=>v.label.toLowerCase().includes(k))
   if(!found.length)list.append(el('div','empty','Tidak ada suara'))
   for(const v of found){const r=el('div','r'),d=el('i','dot'),n=el('span','n',v.label)
-   d.style.background=v.id===S.voiceId?'#4ade80':'#52525b'
-   n.onclick=()=>{S.voiceId=v.id;save();dlg.close()}
+   d.style.background=v.id===S.cast[name]?'#4ade80':'#52525b'
+   n.onclick=()=>{S.cast[name]=v.id;save();dlg.close()}
    r.append(d,n);if(v.preview){const b=icon(playing===v.preview?'stop':'play','Contoh suara',()=>{play(v.preview);fill()});r.append(b)}
    list.append(r)}}
  q.oninput=fill;fill()
 }
+const COLORS=['#38bdf8','#4ade80','#fbbf24','#f43f5e','#a78bfa','#fb923c']
+function castList(box){autoCast();names().forEach((n,i)=>box.append(row(n,short(voiceOf(n)),()=>pickVoice(n),COLORS[i%COLORS.length])))}
+function cast(){sheet('Pemeran');const list=el('div','card');castList(list);dlg.append(list);closeRow()}
 function pickModel(){
  sheet('Pilih model')
  const list=el('div','card')
@@ -97,50 +117,80 @@ function tune(){
 }
 async function load(){
  try{const d=await(await api('/api/options')).json();voices=d.voices;models=d.models
-  if(!voice())S.voiceId=voices[0]?.id||''
+  autoCast()
   if(!model())S.modelId=models[0]?.id||'eleven_v4'
   draw()}catch(e){note(e.message)}
 }
+async function clip(line){
+ const body=JSON.stringify({text:line.say,voiceId:S.cast[line.who],modelId:S.modelId,speed:S.speed,stability:S.stability,style:S.style})
+ if(!cache.has(body))cache.set(body,new Uint8Array(await(await api('/api/tts',{method:'POST',headers:{'content-type':'application/json'},body})).arrayBuffer()))
+ return cache.get(body)
+}
+function frames(u){let a=0,b=u.length
+ if(u[0]===73&&u[1]===68&&u[2]===51)a=10+((u[6]&127)<<21|(u[7]&127)<<14|(u[8]&127)<<7|(u[9]&127))
+ if(b>128&&u[b-128]===84&&u[b-127]===65&&u[b-126]===71)b-=128
+ if(u[a]===255){const head=String.fromCharCode(...u.subarray(a+4,a+48));if(/Xing|Info/.test(head))a+=Math.floor(144*128000/44100)+((u[a+2]>>1)&1)}
+ return u.subarray(a,b)}
+const quiet=()=>{const f=new Uint8Array(417);f.set([255,251,144,196]);return f}
+function toMp3(clips){const parts=[];clips.forEach((c,i)=>{if(i)for(let k=0;k<13;k++)parts.push(quiet());parts.push(clips.length>1?frames(c):c)});return new Blob(parts,{type:'audio/mpeg'})}
+async function toWav(clips){
+ const ctx=new AudioContext({sampleRate:44100}),bufs=[]
+ for(const c of clips)bufs.push(await ctx.decodeAudioData(c.slice().buffer))
+ ctx.close()
+ const rate=44100,gap=Math.round(rate*.34),len=bufs.reduce((n,b)=>n+b.length,0)+gap*(bufs.length-1)
+ const v=new DataView(new ArrayBuffer(44+len*2)),w=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)))
+ w(0,'RIFF');v.setUint32(4,36+len*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,len*2,true)
+ let o=44
+ for(const b of bufs){for(const x of b.getChannelData(0)){v.setInt16(o,Math.max(-1,Math.min(1,x))*32767,true);o+=2}o+=gap*2}
+ return new Blob([v],{type:'audio/wav'})
+}
+function download(h){
+ sheet('Simpan sebagai')
+ const acts=el('div','acts'),go=async ext=>{dlg.close()
+  try{const url=URL.createObjectURL(ext==='wav'?await toWav(h.clips):toMp3(h.clips)),a=el('a');a.href=url;a.download='voiceover-'+h.n+'.'+ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch{note('Gagal membuat file '+ext.toUpperCase())}}
+ action(acts,'down','MP3',()=>go('mp3'));action(acts,'down','WAV',()=>go('wav'));action(acts,'x','Batal',()=>dlg.close());dlg.append(acts)
+}
 async function make(){
  if(busy)return
- const text=S.text.trim()
- if(!text)return note('Tulis naskahnya dulu')
- if(!S.voiceId){load();return note('Daftar suara belum masuk, coba lagi')}
- busy=true;refresh()
- try{const r=await api('/api/tts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text,voiceId:S.voiceId,modelId:S.modelId,speed:S.speed,stability:S.stability,style:S.style})})
-  hasil.unshift({n:++count,text,voice:voice()?.label.split(' - ')[0]||'Suara',url:URL.createObjectURL(await r.blob())})
-  tab='hasil';scrollTo(0,0)}catch(e){note(e.message)}
+ const lines=parse(S.text)
+ if(!lines.length)return note('Tulis naskahnya dulu')
+ if(!voices.length){load();return note('Daftar suara belum masuk, coba lagi')}
+ autoCast();busy=true;const clips=[]
+ try{for(const[i,l]of lines.entries()){progress=(i+1)+'/'+lines.length;refresh();clips.push(await clip(l))}
+  const who=names()
+  hasil.unshift({n:++count,text:S.text.trim(),voice:who.length>1?who.length+' suara':short(voiceOf(who[0])),clips,url:URL.createObjectURL(toMp3(clips))})
+  tab='hasil';scrollTo(0,0)}catch(e){note(e.message+(clips.length?' (berhenti di bagian '+(clips.length+1)+', yang udah jadi nggak diulang)':''))}
  busy=false;draw();refresh()
 }
 function refresh(){
- fab.innerHTML=svg(busy?'load':'spark');fab.classList.toggle('busy',busy);fab.disabled=busy
+ fab.innerHTML=busy?progress:svg('spark');fab.disabled=busy
  if(tab==='hasil')draw(true)
 }
-function draw(quiet){
+function draw(still){
  const t=$('.tabs');t.innerHTML=''
  for(const [k,l] of [['buat','Buat'],['hasil','Hasil'+(hasil.length?' ('+hasil.length+')':'')]]){const b=el('button',k===tab?'on':'',l);b.onclick=()=>{tab=k;draw()};t.append(b)}
  main.innerHTML=''
  if(tab==='buat'){
-  const a=el('div','card'),hd=el('div','hd','Naskah'),n=el('small','',S.text.length+'/2500'),x=el('textarea')
-  hd.append(n);x.maxLength=2500;x.placeholder='Tulis dialog animasinya di sini...';x.value=S.text
-  x.oninput=()=>{S.text=x.value;n.textContent=x.value.length+'/2500';save()}
+  const a=el('div','card'),hd=el('div','hd','Naskah'),n=el('small','',S.text.length+'/'+LIMIT),x=el('textarea')
+  hd.append(n);x.maxLength=LIMIT;x.placeholder='Narasi biasa...\nDito: dialog Dito\nRehan: dialog Rehan';x.value=S.text
+  x.oninput=()=>{S.text=x.value;n.textContent=x.value.length+'/'+LIMIT;save()}
+  x.onchange=()=>draw()
   a.append(hd,x)
+  const p=el('div','card');p.append(el('div','hd','Pemeran'));castList(p)
   const b=el('div','card');b.append(el('div','hd','Pengaturan'),
-   row('Suara',voice()?.label||'Memuat...',pickVoice,'#38bdf8'),
    row('Model',model()?.label||'Memuat...',pickModel,'#fbbf24'),
    row('Atur',S.speed+'x · stabil '+S.stability+' · gaya '+S.style,tune,'#f43f5e'))
-  main.append(a,b)
+  main.append(a,p,b)
  }else{
   if(!hasil.length)main.append(el('div','empty','Belum ada suara. Tekan tombol putih buat bikin.'))
-  for(const h of hasil){const c=el('div','card'),hd=el('div','hd','#'+h.n+' '+h.voice),r=el('div','r'),a=el('a','ic')
-   if(quiet)c.style.animation='none'
-   a.innerHTML=svg('down');a.href=h.url;a.download='voiceover-'+h.n+'.mp3';a.ariaLabel='Download MP3'
-   r.append(el('span','n',h.text),icon(playing===h.url?'stop':'play','Putar',()=>play(h.url)),a,
+  for(const h of hasil){const c=el('div','card'),hd=el('div','hd','#'+h.n+' '+h.voice),r=el('div','r')
+   if(still)c.style.animation='none'
+   r.append(el('span','n',h.text),icon(playing===h.url?'stop':'play','Putar',()=>play(h.url)),icon('down','Download',()=>download(h)),
     icon('trash','Hapus',()=>{if(playing===h.url){audio.pause();playing=''}URL.revokeObjectURL(h.url);hasil=hasil.filter(v=>v!==h);draw()}))
    c.append(hd,r);main.append(c)}
  }
 }
-action(nav,'mic','Suara',pickVoice);action(nav,'cpu','Model',pickModel);action(nav,'tune','Atur',tune)
+action(nav,'mic','Pemeran',cast);action(nav,'cpu','Model',pickModel);action(nav,'tune','Atur',tune)
 action(nav,'trash','Kosongkan',()=>{S.text='';save();tab='buat';draw()})
 fab.onclick=make
 draw();refresh();load()
