@@ -83,7 +83,12 @@ const NAME=/^(\p{Lu}[\p{L}\d'.-]*(?: \p{Lu}[\p{L}\d'.-]*){0,2})\s*(?:\([^)]*\))?
 function chop(t,max=2500){const out=[];while(t.length>max){let i=t.lastIndexOf(' ',max);if(i<1)i=max;out.push(t.slice(0,i));t=t.slice(i).trim()}out.push(t);return out}
 function parse(text){const out=[]
  for(const raw of text.split('\n')){const line=raw.trim();if(!line)continue
-  const m=line.match(NAME),who=m?m[1]:'Narator',say=(m?m[2]:line).trim(),last=out[out.length-1]
+  // tag studio ([ketik], [chat Ibu], dll.) tidak ikut dibaca
+  const tag=line.match(/^\[(chat|telepon|notif|benda|catatan|tamat|ketik|mouse|monitor|cctv)\s*([^\]]*)\]\s*/i)
+  const rest=tag?line.slice(tag[0].length):line
+  if(!rest)continue
+  const m=rest.match(NAME),from=tag&&/^(chat|telepon|notif)$/i.test(tag[1])?tag[2].trim():''
+  const who=m?m[1]:from||'Narator',say=(m?m[2]:rest).trim(),last=out[out.length-1]
   if(last&&last.who===who&&last.say.length+say.length<2400)last.say+='\n'+say
   else for(const p of chop(say))out.push({who,say:p})}
  return out}
